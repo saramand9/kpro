@@ -10,6 +10,12 @@ upgrading between minor versions.
 
 ## Unreleased
 
+### Added
+
+- HTTP routes can use `middleware.NewRequestQueue` to bound concurrent
+  handlers, queue length and wait time, with optional FIFO execution per key.
+  See [HTTP request queues](docs/operations.md#queue-requests-before-an-http-handler).
+
 ### Fixed
 
 - Elasticsearch bulk helpers reject malformed response JSON and missing, null,

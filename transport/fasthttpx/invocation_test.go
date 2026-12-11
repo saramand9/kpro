@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/valyala/fasthttp"
 
@@ -12,6 +14,50 @@ import (
 )
 
 type invocationContextKey struct{}
+
+func TestFastHTTPRequestQueueByDevice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		queue, err := middleware.NewRequestQueue(middleware.RequestQueueConfig{
+			MaxConcurrent: 2, MaxQueued: 1, MaxWait: time.Minute,
+			Key: func(inv core.Invocation) string {
+				return inv.Native().(*Context).Param("id")
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		endpoint := New(Config{})
+		release := make(chan struct{})
+		defer close(release)
+		devices := endpoint.Group("/devices", queue.Middleware())
+		devices.Post("/{id}/hold", func(*Context) error { <-release; return nil })
+		devices.Post("/{id}/send", func(c *Context) error {
+			if c.Param("id") == "A" {
+				t.Error("busy device command reached its handler")
+			}
+			return c.Text(fasthttp.StatusOK, c.Param("id"))
+		})
+		go executeTestRequest(t, endpoint, "POST", "/devices/A/hold", nil, nil)
+		synctest.Wait()
+		go executeTestRequest(t, endpoint, "POST", "/devices/A/send", nil, nil)
+		synctest.Wait()
+		busy := executeTestRequest(t, endpoint, "POST", "/devices/A/send", nil, nil)
+		if busy.StatusCode() != fasthttp.StatusServiceUnavailable || responseBody(busy) != core.ErrOverloaded.Error() {
+			t.Fatalf("busy device = %d/%q", busy.StatusCode(), responseBody(busy))
+		}
+		other := executeTestRequest(t, endpoint, "POST", "/devices/B/send", nil, nil)
+		if other.StatusCode() != fasthttp.StatusOK || responseBody(other) != "B" {
+			t.Fatalf("other device = %d/%q", other.StatusCode(), responseBody(other))
+		}
+		if err := endpoint.Shutdown(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if got := queue.Snapshot(); got != (middleware.RequestQueueStats{Running: 1, Full: 1}) {
+			t.Fatalf("waiting request after FastHTTP shutdown: %+v", got)
+		}
+	})
+}
 
 func TestEndpointMiddlewareReceivesLazyInvocation(t *testing.T) {
 	endpoint := New(Config{})

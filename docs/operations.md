@@ -350,6 +350,49 @@ key is rejected as overload when the bound remains full after pruning. Custom
 invocations should expose one stable `ConnDone` channel for every request on a
 connection and a distinct channel for each connection.
 
+### Queue requests before an HTTP handler
+
+Attach a `middleware.RequestQueue` to a route to absorb short bursts. The
+following example allows 16 commands to execute and 128 to wait per process.
+Commands for one device run in queue admission order. Other devices can use
+available slots while that device is busy.
+
+```go
+commands, err := middleware.NewRequestQueue(middleware.RequestQueueConfig{
+	MaxConcurrent: 16,
+	MaxQueued:     128,
+	MaxWait:       50 * time.Millisecond,
+	Key: func(inv core.Invocation) string {
+		return inv.Native().(*httpx.Context).Param("id")
+	},
+})
+if err != nil {
+	return err
+}
+api.Post("/devices/{id}/commands", sendCommand, commands.Middleware())
+api.Get("/devices/{id}/status", getStatus)
+```
+
+Omit `Key` for ordinary FIFO admission with concurrent execution. Create a
+queue per route for independent limits, or attach one instance to several
+routes to share its slots and key ordering. Configure `MaxQueued: 0` to reject
+immediately when a request cannot run. A full queue or an expired `MaxWait`
+returns HTTP 503. `Snapshot()` reports running and waiting counts, full-queue
+rejections and expired queue waits.
+
+Set the waiting limit from the burst size the route must absorb, and set
+`MaxWait` from the end-to-end latency budget. For keyed routes, include the
+serial service time of a hot key when sizing its wait budget.
+
+Waiting takes place in the request goroutine. Once admitted, the handler sends
+its normal response on the original request. On standard HTTP/1.1, HTTP/2 and
+HTTP/3, canceling the native request context releases a queued request.
+FastHTTP supports the same middleware with its native context and endpoint
+shutdown signal. Set its
+`MaxWait` to bound waiting after a peer disconnects. The queue lives in memory
+on one server instance. Applications that acknowledge work for later execution
+across restarts should persist it before sending the acknowledgement.
+
 ## Dependency recovery
 
 KPro database adapters expose `Ping` and `Health`, while several expose native pool statistics. The framework does not impose a cross-database retry, circuit-breaker, or failover policy. Configure driver timeouts and pools, classify retryable errors in the application, retry only idempotent operations or transactions designed for retry, and bound every attempt by the request deadline.

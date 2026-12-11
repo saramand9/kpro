@@ -26,6 +26,7 @@ import (
 	"github.com/quic-go/quic-go"
 	qh3 "github.com/quic-go/quic-go/http3"
 	"github.com/saramand9/kpro/core"
+	"github.com/saramand9/kpro/middleware"
 	"github.com/saramand9/kpro/transport/httpx"
 )
 
@@ -251,6 +252,42 @@ func TestHTTP3GetAndPost(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	assertHTTP3Response(t, resp, http.StatusCreated, "payload")
+}
+
+func TestHTTP3RequestQueueWaitExpiry(t *testing.T) {
+	endpoint, baseURL, client, stop := startHTTP3TestServer(t)
+	defer stop()
+	queue, err := middleware.NewRequestQueue(middleware.RequestQueueConfig{
+		MaxConcurrent: 1, MaxQueued: 1, MaxWait: 5 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint.Get("/commands", func(c *Context) error {
+		return c.Text(http.StatusOK, "ready")
+	}, queue.Middleware())
+	// Hold the queue's only slot across a real HTTP/3 request.
+	holder := queue.Middleware()(func(core.Invocation) error {
+		resp, err := client.Get(baseURL + "/commands")
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		assertHTTP3Response(t, resp, http.StatusServiceUnavailable, core.ErrOverloaded.Error())
+		return nil
+	})
+	if err := holder(core.NewInvocation(core.InvocationOptions{})); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Get(baseURL + "/commands")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	assertHTTP3Response(t, resp, http.StatusOK, "ready")
+	if got := queue.Snapshot(); got != (middleware.RequestQueueStats{TimedOut: 1}) {
+		t.Fatalf("after drain: %+v", got)
+	}
 }
 
 func TestHTTP3NativeResponsePreservesBodyAndExtensions(t *testing.T) {
