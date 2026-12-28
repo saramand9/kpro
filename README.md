@@ -16,8 +16,8 @@ server code assembles transports, middleware and routers
 
 ## Status
 
-`v0.2.0` requires Go 1.26.9 or newer. Current `main` requires Go 1.26.11
-or newer for toolchain security fixes.
+`v0.2.0` requires Go 1.26.9 or newer. For current `main`, use Go 1.26.12+
+on the 1.26 line or Go 1.27.5+ on the 1.27 line for toolchain security fixes.
 
 Current implementation:
 

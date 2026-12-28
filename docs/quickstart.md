@@ -10,7 +10,7 @@ without changing this startup shape.
 
 ## 1. Prerequisites
 
-- Go 1.26.11 or newer.
+- Go 1.26.12+ on the 1.26 line or 1.27.5+ on the 1.27 line.
 - A checkout of this repository when running the example directly or testing
   unreleased source.
 - Port `8080` available, or another port supplied with `-addr`.

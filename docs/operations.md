@@ -596,9 +596,9 @@ threshold changes.
 
 ## Repository verification and release evidence
 
-Use Go 1.26.11 or a newer supported patch release. CI runs the complete suite
-with Go 1.26.11. Before proposing
-a release, reproduce the security and coverage gates:
+Use Go 1.26.12+ on the 1.26 line or 1.27.5+ on the 1.27 line. CI runs the
+complete suite with Go 1.26.12. Before proposing a release, reproduce the
+security and coverage gates:
 
 ```sh
 go mod verify
