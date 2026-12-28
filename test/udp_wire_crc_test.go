@@ -147,7 +147,9 @@ func TestUDPWireCRCTraceStrict1000(t *testing.T) {
 				return echoStrictMessage(ctx)
 			})
 		}, messages, func(logs strictWireLogs) {
-			waitForStrictWireCount(t, logs.serverReceived, strictWireMessageCount)
+			// One handler is blocked and one request is queued. All other
+			// requests must have been rejected before either can complete.
+			waitForStrictWireCount(t, logs.serverSent, len(messages)-2)
 			release()
 		})
 
@@ -186,7 +188,7 @@ func TestUDPWireCRCTraceStrict1000(t *testing.T) {
 			})
 		}, messages, func(logs strictWireLogs) {
 			waitForClosed(t, firstStarted, "first UDP async queue-full handler did not start")
-			waitForStrictWireCount(t, logs.serverReceived, strictWireMessageCount)
+			waitForStrictWireCount(t, logs.serverSent, len(messages)-2)
 			release()
 		})
 
@@ -222,7 +224,7 @@ func TestUDPWireCRCTraceStrict1000(t *testing.T) {
 			})
 		}, messages, func(logs strictWireLogs) {
 			waitForClosed(t, firstStarted, "first UDP inflight handler did not start")
-			waitForStrictWireCount(t, logs.serverReceived, strictWireMessageCount)
+			waitForStrictWireCount(t, logs.serverSent, len(messages)-1)
 			release()
 		})
 
@@ -431,14 +433,23 @@ func runUDPWireCRCScenario(
 	if control.beforeSend != nil {
 		control.beforeSend()
 	}
-	for i, msg := range messages {
+	// Bound outstanding datagrams in both directions. A timed pause cannot
+	// keep up with variable tracing costs or guarantee socket buffer space.
+	// Overload cases hold at most two replies until afterSend releases them.
+	const window = 32
+	pending := 0
+	for _, msg := range messages {
 		writeStrictUDPMessage(t, client, logs.clientSent, msg)
-		pauseStrictUDPBurst(i)
+		pending++
+		if pending == window {
+			readStrictUDPMessage(t, client, logs.clientReceived)
+			pending--
+		}
 	}
 	if afterSend != nil {
 		afterSend(logs)
 	}
-	for range messages {
+	for range pending {
 		readStrictUDPMessage(t, client, logs.clientReceived)
 	}
 	return logs

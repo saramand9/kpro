@@ -138,7 +138,7 @@ This design unifies middleware, not routing.
 |---|---|---|
 | Transport parsing | KPro binary protocol | HTTP, SSE or gRPC runtime |
 | Routing | `core.Router` by `Message.ID` | native method/path or gRPC method |
-| Scheduling | per-session queue / async queue | protocol runtime call stack |
+| Scheduling | per-session queue / async queue | protocol runtime call stack with optional [HTTP route admission queue](operations.md#queue-requests-before-an-http-handler) |
 | Business context | `core.Context` | `httpx.Context`, `sse.Context`, gRPC handler args |
 | Middleware context | `core.Invocation` | `core.Invocation` |
 

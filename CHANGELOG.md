@@ -10,6 +10,19 @@ upgrading between minor versions.
 
 ## Unreleased
 
+### Security
+
+- Require Go 1.26.12 and update `golang.org/x/net` to v0.64.0 to address
+  GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052.
+  When building with Go 1.27, use 1.27.5 or later. Rebuild deployed binaries
+  with a patched toolchain to pick up the standard library fixes.
+
+### Added
+
+- HTTP routes can use `middleware.NewRequestQueue` to bound concurrent
+  handlers, queue length and wait time, with optional FIFO execution per key.
+  See [HTTP request queues](docs/operations.md#queue-requests-before-an-http-handler).
+
 ### Fixed
 
 - Elasticsearch bulk helpers reject malformed response JSON and missing, null,

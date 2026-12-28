@@ -207,7 +207,7 @@ The repository CI requires live MySQL and PostgreSQL for its `dbintegration` sui
 
 ## Testing and release evidence
 
-- [ ] Use Go 1.26.11 or a newer supported patch release.
+- [ ] Use Go 1.26.12+ on the 1.26 line or 1.27.5+ on the 1.27 line.
 - [ ] Run `go mod verify` and `govulncheck ./...`; triage every reachable finding before release and retain the report. A clean call-graph scan is not a complete image or deployment scan.
 - [ ] Run unit, race, protocol integration, and database integration tests for the exact build.
 - [ ] **Built in:** TCP, KCP, QUIC, UDP, and WebSocket run the same public
