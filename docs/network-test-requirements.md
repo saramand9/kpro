@@ -358,6 +358,14 @@ Protocol-specific parsing, malformed input, backpressure saturation, injected
 write failure, and long-running tests remain separate because the common suite
 cannot manufacture every carrier-specific fault safely.
 
+TCP, KCP, QUIC, UDP, and WebSocket also run
+`transporttest.RunMessageDataAccuracy`. That common suite uses eight native
+peers, disjoint sequences, mixed binary boundary payloads, and exact
+server-side and client-side comparisons to reject duplication, loss, payload
+corruption, or cross-peer delivery. Its no-overload precondition is separate
+from each transport's saturation tests. Current cross-host scope and limits are
+recorded in [Protocol Data Accuracy Testing](protocol-data-accuracy-testing.md).
+
 ## Minimum Scenario Matrix
 
 Every message-based transport should eventually cover this matrix:

@@ -196,6 +196,29 @@ go run ./benchmark/cmd/websocket-loadgen -addr 127.0.0.1:18401 -connections 64 -
 
 go run ./benchmark/cmd/sse-push-server -addr 127.0.0.1:18501 -yield-every 0
 go run ./benchmark/cmd/sse-loadgen -addr 127.0.0.1:18501 -streams 64 -payload 1024 -duration 8s
+
+go run ./examples/udp/server -addr 127.0.0.1:18089
+go run ./benchmark/cmd/message-loadgen -protocol udp -addr 127.0.0.1:18089 -clients 16 -payload 1024 -duration 8s
+
+go run ./examples/kcp/server -addr 127.0.0.1:18090
+go run ./benchmark/cmd/message-loadgen -protocol kcp -addr 127.0.0.1:18090 -clients 16 -payload 1024 -duration 8s
+
+go run ./examples/quic/server -addr 127.0.0.1:18444
+go run ./benchmark/cmd/message-loadgen -protocol quic -addr 127.0.0.1:18444 -clients 16 -payload 1024 -duration 8s
+
+go run ./benchmark/cmd/http-accuracy-server -protocol h2 -addr 127.0.0.1:18442
+go run ./benchmark/cmd/http-loadgen -protocol h2 -base https://127.0.0.1:18442 -clients 16 -payload 1024 -duration 8s
+
+go run ./benchmark/cmd/http-accuracy-server -protocol h3 -addr 127.0.0.1:18443
+go run ./benchmark/cmd/http-loadgen -protocol h3 -base https://127.0.0.1:18443 -clients 16 -payload 1024 -duration 8s
+
+go run ./examples/grpc/server -addr 127.0.0.1:19090
+go run ./benchmark/cmd/grpc-loadgen -addr 127.0.0.1:19090 -clients 16 -payload 1024 -duration 8s
+
+go run ./benchmark/cmd/grpc-stream-accuracy -mode server -addr 127.0.0.1:19091
+go run ./benchmark/cmd/grpc-stream-accuracy -mode client -stream bidi -addr 127.0.0.1:19091 -clients 16 -payload 1024 -duration 8s
+go run ./benchmark/cmd/grpc-stream-accuracy -mode client -stream client -addr 127.0.0.1:19091 -clients 16 -payload 1024 -messages-per-stream 8 -duration 8s
+go run ./benchmark/cmd/grpc-stream-accuracy -mode client -stream server -addr 127.0.0.1:19091 -clients 16 -payload 1024 -messages-per-stream 8 -duration 8s -boundary-probes
 ```
 
 The SSE producer accepts `-yield-every 32` for the cooperative fairness shape
@@ -203,6 +226,13 @@ used by the 2026-08-07 comparison. Zero retains the maximum-throughput loop.
 SSE has no request inflight or request/response latency metric; the load
 generator reports aggregate events, payload throughput, inter-event gaps, and
 the slowest stream's event count relative to the per-stream mean.
+The message, HTTP, and gRPC generators derive every binary body from the
+logical client and sequence, validate the complete response, and fail on a
+protocol mismatch, content mismatch, or unexpected I/O error. The HTTP tool
+can pin TLS 1.2 or 1.3 and can require HTTP/1.1, HTTP/2, or HTTP/3; fixed-count
+runs additionally require every requested response to complete. QUIC
+diagnostics and the HTTP accuracy server use test-only self-signed
+certificates; they are not production TLS configurations.
 
 The matching Java fixtures are
 `benchmark/fixtures/netty/NettyWebSocketKProEchoServer.java` and

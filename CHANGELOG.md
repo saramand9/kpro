@@ -16,6 +16,8 @@ upgrading between minor versions.
   GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051 and GO-2026-7052.
   When building with Go 1.27, use 1.27.5 or later. Rebuild deployed binaries
   with a patched toolchain to pick up the standard library fixes.
+- Update Brotli to v1.2.7, klauspost/compress to v1.20.2, and kin-openapi to
+  v0.148.0 for upstream security fixes.
 
 ### Added
 
@@ -25,6 +27,8 @@ upgrading between minor versions.
 
 ### Fixed
 
+- Preserve the final HTTP status after informational responses such as
+  `103 Early Hints`.
 - Elasticsearch bulk helpers reject malformed response JSON and missing, null,
   or incorrectly typed `errors` flags instead of reporting success. JSON decoding
   errors retain their original cause for `errors.As`.

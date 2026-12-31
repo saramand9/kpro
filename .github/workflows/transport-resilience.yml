@@ -13,7 +13,7 @@ concurrency:
 jobs:
   tcp-fault-and-soak:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -23,35 +23,50 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: 1.26.12
+          go-version-file: go.mod
           cache: true
 
       - name: Verify module checksums
         run: go mod verify
 
       - name: Run deterministic TCP fault matrix under race detection
-        run: >-
-          go test -race -count=1 -timeout=3m -v
-          ./transport/tcp -run '^TestTCPFault'
-          | tee tcp-fault-race.log
+        run: |
+          set -o pipefail
+          go test -race -count=1 -timeout=3m -v \
+            ./transport/tcp -run '^TestTCPFault' \
+            | tee tcp-fault-race.log
 
       - name: Shut down one thousand real TCP connections
         env:
           KPRO_TCP_STRESS_CONNECTIONS: "1000"
-        run: >-
-          go test -count=1 -timeout=3m -v
-          ./transport/tcp -run '^TestTCPStressShutdownThousandsOfConnections$'
-          | tee tcp-thousand-connections.log
+        run: |
+          set -o pipefail
+          go test -count=1 -timeout=3m -v \
+            ./transport/tcp -run '^TestTCPStressShutdownThousandsOfConnections$' \
+            | tee tcp-thousand-connections.log
 
       - name: Run two-minute real TCP soak
         env:
           KPRO_TCP_SOAK_DURATION: 2m
           KPRO_TCP_SOAK_CLIENTS: "64"
           KPRO_TCP_SOAK_PAYLOAD_BYTES: "256"
-        run: >-
-          go test -count=1 -timeout=5m -v
-          ./transport/tcp -run '^TestTCPSoakEchoStability$'
-          | tee tcp-soak.log
+        run: |
+          set -o pipefail
+          go test -count=1 -timeout=5m -v \
+            ./transport/tcp -run '^TestTCPSoakEchoStability$' \
+            | tee tcp-soak.log
+
+      - name: Build TCP P0 resilience binaries
+        run: bash scripts/resilience/build-tcp-p0.sh "$PWD/tmp/transport-resilience-bin"
+
+      - name: Run single-host TCP P0 resilience matrix
+        run: |
+          sudo env \
+            KPRO_P0_SERVER_BIN="$PWD/tmp/transport-resilience-bin/tcp-example-server" \
+            KPRO_P0_CLIENT_BIN="$PWD/tmp/transport-resilience-bin/tcp-loadgen" \
+            KPRO_P0_RUN_AS_USER="$(id -un)" \
+            KPRO_P0_OUTPUT_DIR="$PWD/tmp/transport-resilience-p0" \
+            bash scripts/resilience/tcp-p0-linux.sh
 
       - name: Upload resilience evidence
         if: always()
@@ -62,4 +77,5 @@ jobs:
             tcp-fault-race.log
             tcp-thousand-connections.log
             tcp-soak.log
+            tmp/transport-resilience-p0/
           if-no-files-found: ignore

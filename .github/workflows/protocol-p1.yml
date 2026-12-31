@@ -1,0 +1,49 @@
+name: Protocol P1 impaired network
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: protocol-p1-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  protocol-p1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify module checksums
+        run: go mod verify
+
+      - name: Build P1 protocol binaries
+        run: bash scripts/resilience/build-protocol-p1.sh "$PWD/tmp/protocol-p1-bin"
+
+      - name: Run P1 impaired-network matrix
+        run: |
+          sudo env \
+            KPRO_P1_BIN_DIR="$PWD/tmp/protocol-p1-bin" \
+            KPRO_P1_RUN_AS_USER="$(id -un)" \
+            KPRO_P1_OUTPUT_DIR="$PWD/tmp/protocol-p1-result" \
+            bash scripts/resilience/protocol-p1-linux.sh
+
+      - name: Upload P1 evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: protocol-p1
+          path: tmp/protocol-p1-result/
+          if-no-files-found: warn

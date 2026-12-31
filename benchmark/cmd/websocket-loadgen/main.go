@@ -263,7 +263,8 @@ func runWorker(
 	sentSequences := make([]uint64, config.inflight)
 	latencies := newReservoir(sampleBudget, uint64(index+1)) // #nosec G115 -- Load configuration validates nonnegative payload sizes and worker indices before use.
 	maskState := conn.seed
-	var sequence uint64
+	sequence := uint64(index + 1)
+	sequenceStride := uint64(config.connections)
 
 	ready.Done()
 	<-start
@@ -282,11 +283,12 @@ func runWorker(
 			sentTime := time.Now()
 			offset := 0
 			for item := 0; item < count; item++ {
-				sequence++
-				size := encodeClientFrame(writeBuffer[offset:], sequence, config.payloadSize, &maskState)
+				currentSequence := sequence
+				sequence += sequenceStride
+				size := encodeClientFrame(writeBuffer[offset:], index, currentSequence, config.payloadSize, &maskState)
 				offset += size
 				sentAt[first+item] = sentTime
-				sentSequences[first+item] = sequence
+				sentSequences[first+item] = currentSequence
 			}
 			written, err := writeFull(conn, writeBuffer[:offset])
 			result.bytesWritten += uint64(written)         // #nosec G115 -- writeFull returns a nonnegative count bounded by the input slice.
@@ -309,7 +311,7 @@ func runWorker(
 				result.samples = latencies.values
 				return
 			}
-			if err := validateResponsePacket(readBuffer, sentSequences[item], config.payloadSize); err != nil {
+			if err := validateResponsePacket(readBuffer, index, sentSequences[item], config.payloadSize); err != nil {
 				result.validationError++
 				setFirstError(result, fmt.Sprintf("connection %d: %v", index, err))
 				result.samples = latencies.values
@@ -334,7 +336,7 @@ func clientFrameSize(payloadSize int) int {
 	}
 }
 
-func encodeClientFrame(dst []byte, sequence uint64, payloadSize int, maskState *uint64) int {
+func encodeClientFrame(dst []byte, clientID int, sequence uint64, payloadSize int, maskState *uint64) int {
 	packetSize := headerSize + payloadSize
 	dst[0] = 0x82
 	position := 2
@@ -366,7 +368,7 @@ func encodeClientFrame(dst []byte, sequence uint64, payloadSize int, maskState *
 	binary.BigEndian.PutUint64(payload[8:16], sequence)
 	binary.BigEndian.PutUint32(payload[16:20], uint32(payloadSize)) // #nosec G115 -- Load configuration validates nonnegative payload sizes and worker indices before use.
 	for index := 0; index < payloadSize; index++ {
-		payload[headerSize+index] = expectedPayloadByte(sequence, index)
+		payload[headerSize+index] = expectedPayloadByte(clientID, sequence, index)
 	}
 	for index := range payload {
 		payload[index] ^= maskBytes[index&3]
@@ -419,7 +421,7 @@ func readServerBinaryFrame(reader *bufio.Reader, payload []byte) error {
 	return err
 }
 
-func validateResponsePacket(packet []byte, sequence uint64, payloadSize int) error {
+func validateResponsePacket(packet []byte, clientID int, sequence uint64, payloadSize int) error {
 	if len(packet) != headerSize+payloadSize {
 		return fmt.Errorf("packet length %d, want %d", len(packet), headerSize+payloadSize)
 	}
@@ -438,16 +440,17 @@ func validateResponsePacket(packet []byte, sequence uint64, payloadSize int) err
 		return fmt.Errorf("payload length %d, want %d", binary.BigEndian.Uint32(packet[16:20]), payloadSize)
 	}
 	for index, value := range packet[headerSize:] {
-		if want := expectedPayloadByte(sequence, index); value != want {
-			return fmt.Errorf("payload byte %d = %d, want %d", index, value, want)
+		if want := expectedPayloadByte(clientID, sequence, index); value != want {
+			return fmt.Errorf("payload byte %d = %d, want %d for client %d sequence %d", index, value, want, clientID, sequence)
 		}
 	}
 	return nil
 }
 
-func expectedPayloadByte(sequence uint64, index int) byte {
+func expectedPayloadByte(clientID int, sequence uint64, index int) byte {
 	shift := uint(index&7) * 8 // #nosec G115 -- Masking with 7 bounds this shift index to 0 through 7.
-	return byte(sequence>>shift) ^ byte(index*31+17)
+	clientShift := uint(index&3) * 8
+	return byte(sequence>>shift) ^ byte(uint64(clientID+1)>>clientShift) ^ byte(index*31+17) // #nosec G115 -- clientID is a validated nonnegative worker index.
 }
 
 func writeFull(writer io.Writer, buffer []byte) (int, error) {

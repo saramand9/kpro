@@ -217,7 +217,8 @@ func runWorker(
 	sentAt := make([]time.Time, config.inflight)
 	sentSequences := make([]uint64, config.inflight)
 	latencies := newReservoir(sampleBudget, uint64(index+1)) // #nosec G115 -- Load configuration validates nonnegative payload sizes and worker indices before use.
-	var sequence uint64
+	sequence := uint64(index + 1)
+	sequenceStride := uint64(config.connections)
 
 	// All allocation and worker-local initialization happens before readiness,
 	// so the shared measurement window contains only workload activity.
@@ -238,11 +239,12 @@ func runWorker(
 			count := min(config.coalesce, config.inflight-first)
 			sentTime := time.Now()
 			for item := 0; item < count; item++ {
-				sequence++
+				currentSequence := sequence
+				sequence += sequenceStride
 				frame := writeBuffer[item*frameSize : (item+1)*frameSize]
-				encodeRequestFrame(frame, sequence, config.payloadSize)
+				encodeRequestFrame(frame, index, currentSequence, config.payloadSize)
 				sentAt[first+item] = sentTime
-				sentSequences[first+item] = sequence
+				sentSequences[first+item] = currentSequence
 			}
 			bytes := count * frameSize
 			written, err := writeFull(conn, writeBuffer[:bytes])
@@ -268,7 +270,7 @@ func runWorker(
 				result.samples = latencies.values
 				return
 			}
-			if err := validateResponseFrame(readBuffer, sentSequences[item], config.payloadSize); err != nil {
+			if err := validateResponseFrame(readBuffer, index, sentSequences[item], config.payloadSize); err != nil {
 				result.validationError++
 				setFirstError(result, fmt.Sprintf("connection %d: %v", index, err))
 				result.samples = latencies.values
@@ -288,7 +290,7 @@ func runWorker(
 	result.samples = latencies.values
 }
 
-func encodeRequestFrame(frame []byte, sequence uint64, payloadSize int) {
+func encodeRequestFrame(frame []byte, clientID int, sequence uint64, payloadSize int) {
 	binary.BigEndian.PutUint16(frame[0:2], 0x4b50)
 	frame[2] = 1
 	frame[3] = 0
@@ -296,11 +298,11 @@ func encodeRequestFrame(frame []byte, sequence uint64, payloadSize int) {
 	binary.BigEndian.PutUint64(frame[8:16], sequence)
 	binary.BigEndian.PutUint32(frame[16:20], uint32(payloadSize)) // #nosec G115 -- Load configuration validates nonnegative payload sizes and worker indices before use.
 	for index := 0; index < payloadSize; index++ {
-		frame[headerSize+index] = expectedPayloadByte(sequence, index)
+		frame[headerSize+index] = expectedPayloadByte(clientID, sequence, index)
 	}
 }
 
-func validateResponseFrame(frame []byte, sequence uint64, payloadSize int) error {
+func validateResponseFrame(frame []byte, clientID int, sequence uint64, payloadSize int) error {
 	if len(frame) != headerSize+payloadSize {
 		return fmt.Errorf("frame length %d, want %d", len(frame), headerSize+payloadSize)
 	}
@@ -319,16 +321,17 @@ func validateResponseFrame(frame []byte, sequence uint64, payloadSize int) error
 		return fmt.Errorf("payload length %d, want %d", binary.BigEndian.Uint32(frame[16:20]), payloadSize)
 	}
 	for index, value := range frame[headerSize:] {
-		if want := expectedPayloadByte(sequence, index); value != want {
-			return fmt.Errorf("payload byte %d = %d, want %d for sequence %d", index, value, want, sequence)
+		if want := expectedPayloadByte(clientID, sequence, index); value != want {
+			return fmt.Errorf("payload byte %d = %d, want %d for client %d sequence %d", index, value, want, clientID, sequence)
 		}
 	}
 	return nil
 }
 
-func expectedPayloadByte(sequence uint64, index int) byte {
+func expectedPayloadByte(clientID int, sequence uint64, index int) byte {
 	shift := uint(index&7) * 8 // #nosec G115 -- Masking with 7 bounds this shift index to 0 through 7.
-	return byte(sequence>>shift) ^ byte(index*31+17)
+	clientShift := uint(index&3) * 8
+	return byte(sequence>>shift) ^ byte(uint64(clientID+1)>>clientShift) ^ byte(index*31+17) // #nosec G115 -- clientID is a validated nonnegative worker index.
 }
 
 func writeFull(writer io.Writer, buffer []byte) (int, error) {

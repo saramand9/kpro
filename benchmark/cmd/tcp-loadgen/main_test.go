@@ -55,13 +55,13 @@ func TestRequestFrameRoundTripValidation(t *testing.T) {
 		payloadSize = 64
 	)
 	frame := make([]byte, headerSize+payloadSize)
-	encodeRequestFrame(frame, sequence, payloadSize)
-	if err := validateResponseFrame(frame, sequence, payloadSize); err != nil {
+	encodeRequestFrame(frame, 3, sequence, payloadSize)
+	if err := validateResponseFrame(frame, 3, sequence, payloadSize); err != nil {
 		t.Fatalf("validateResponseFrame() error = %v", err)
 	}
 
 	next := make([]byte, len(frame))
-	encodeRequestFrame(next, sequence+1, payloadSize)
+	encodeRequestFrame(next, 3, sequence+1, payloadSize)
 	if slices.Equal(frame[headerSize:], next[headerSize:]) {
 		t.Fatal("payload did not vary with sequence")
 	}
@@ -73,7 +73,7 @@ func TestResponseValidationChecksEveryFieldAndPayload(t *testing.T) {
 		payloadSize = 16
 	)
 	valid := make([]byte, headerSize+payloadSize)
-	encodeRequestFrame(valid, sequence, payloadSize)
+	encodeRequestFrame(valid, 5, sequence, payloadSize)
 	tests := []struct {
 		name   string
 		mutate func([]byte)
@@ -91,11 +91,38 @@ func TestResponseValidationChecksEveryFieldAndPayload(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			frame := slices.Clone(valid)
 			test.mutate(frame)
-			err := validateResponseFrame(frame, sequence, payloadSize)
+			err := validateResponseFrame(frame, 5, sequence, payloadSize)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("validateResponseFrame() error = %v, want containing %q", err, test.want)
 			}
 		})
+	}
+}
+
+func TestResponseValidationSeparatesClientsWithSameSequence(t *testing.T) {
+	const (
+		sequence    = uint64(23)
+		payloadSize = 64
+	)
+	frame := make([]byte, headerSize+payloadSize)
+	encodeRequestFrame(frame, 1, sequence, payloadSize)
+	if err := validateResponseFrame(frame, 2, sequence, payloadSize); err == nil || !strings.Contains(err.Error(), "client 2") {
+		t.Fatalf("cross-client validation error = %v, want client attribution failure", err)
+	}
+}
+
+func TestWorkerSequencesAreDisjointAcrossClients(t *testing.T) {
+	const connections = 4
+	seen := make(map[uint64]int)
+	for clientID := range connections {
+		sequence := uint64(clientID + 1)
+		for range 32 {
+			if owner, exists := seen[sequence]; exists {
+				t.Fatalf("sequence %d used by clients %d and %d", sequence, owner, clientID)
+			}
+			seen[sequence] = clientID
+			sequence += connections
+		}
 	}
 }
 

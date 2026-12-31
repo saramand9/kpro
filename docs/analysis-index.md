@@ -64,6 +64,8 @@ Use this route for a general project assessment:
 12. Read [transport-resilience-testing.md](transport-resilience-testing.md)
     before changing TCP close, deadline, write-completion, or soak-test
     behavior.
+13. Read [protocol-data-accuracy-testing.md](protocol-data-accuracy-testing.md)
+    before making multi-client or cross-host protocol-integrity claims.
 
 Use this route for code-level runtime analysis:
 

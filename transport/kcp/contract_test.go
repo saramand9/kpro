@@ -35,6 +35,13 @@ func TestMessageTransportContract(t *testing.T) {
 	})
 }
 
+func TestMessageTransportDataAccuracy(t *testing.T) {
+	transporttest.RunMessageDataAccuracy(t, transporttest.MessageContract{
+		New:     newKCPContractHarness,
+		Timeout: 5 * time.Second,
+	})
+}
+
 func newKCPContractHarness(t *testing.T) transporttest.MessageHarness {
 	t.Helper()
 	reserved, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1")})

@@ -37,6 +37,13 @@ func TestMessageTransportContract(t *testing.T) {
 	})
 }
 
+func TestMessageTransportDataAccuracy(t *testing.T) {
+	transporttest.RunMessageDataAccuracy(t, transporttest.MessageContract{
+		New:     newWebSocketContractHarness,
+		Timeout: 5 * time.Second,
+	})
+}
+
 func newWebSocketContractHarness(t *testing.T) transporttest.MessageHarness {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

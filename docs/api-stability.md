@@ -21,7 +21,7 @@ the minor release, not a `v0.1.x` patch. Documentation at each tag describes
 that version; `main` may include later unreleased changes.
 
 Use an exact version such as
-`go get github.com/saramand9/kpro@v0.2.0`; `@latest` is not the
+`go get github.com/saramand9/kpro@v0.2.1`; `@latest` is not the
 recommended reproducible path during v0. Follow documentation from the same
 tag or commit. The [Quick Start](quickstart.md) currently covers checkout-based
 development on `main` and calls out the `v0.1.0` API boundary explicitly.
