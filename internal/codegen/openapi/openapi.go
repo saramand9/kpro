@@ -270,41 +270,70 @@ func lowerOperation(path, method string, source *openapi3.Operation, parameters 
 	if err != nil {
 		return Operation{}, fmt.Errorf("openapi: %s %s: operationId: %w", method, path, err)
 	}
-	op := Operation{ID: id, Method: method, Path: path, Status: 200}
+	params, err := lowerOperationParameters(path, method, parameters, templateNames)
+	if err != nil {
+		return Operation{}, err
+	}
+	request, err := lowerOperationRequest(path, method, id, source.RequestBody)
+	if err != nil {
+		return Operation{}, err
+	}
+	status, response, err := lowerOperationResponses(path, method, source.Responses)
+	if err != nil {
+		return Operation{}, err
+	}
+	return Operation{
+		ID:              id,
+		Method:          method,
+		Path:            path,
+		Parameters:      params,
+		Request:         request,
+		RequestRequired: source.RequestBody != nil,
+		Response:        response,
+		Status:          status,
+	}, nil
+}
+
+func lowerOperationParameters(
+	path, method string,
+	parameters openapi3.Parameters,
+	templateNames map[string]bool,
+) ([]Parameter, error) {
+	var lowered []Parameter
 	parameterNames := map[string]struct{}{}
 	parameterGoNames := map[string]string{}
 	pathParameters := map[string]bool{}
 	for _, ref := range parameters {
 		if ref == nil || ref.Value == nil {
-			return Operation{}, fmt.Errorf("%w: %s %s uses a parameter reference", ErrUnsupported, method, path)
+			return nil, fmt.Errorf("%w: %s %s uses a parameter reference", ErrUnsupported, method, path)
 		}
 		p := ref.Value
 		if ref.Ref != "" {
-			return Operation{}, fmt.Errorf("%w: %s %s parameter %q is a reference", ErrUnsupported, method, path, p.Name)
+			return nil, fmt.Errorf("%w: %s %s parameter %q is a reference", ErrUnsupported, method, path, p.Name)
 		}
 		if p.In != "path" && p.In != "query" && p.In != "header" {
-			return Operation{}, fmt.Errorf("%w: %s %s parameter %q in %q", ErrUnsupported, method, path, p.Name, p.In)
+			return nil, fmt.Errorf("%w: %s %s parameter %q in %q", ErrUnsupported, method, path, p.Name, p.In)
 		}
 		if p.Content != nil {
-			return Operation{}, fmt.Errorf("%w: parameter %q uses content", ErrUnsupported, p.Name)
+			return nil, fmt.Errorf("%w: parameter %q uses content", ErrUnsupported, p.Name)
 		}
 		if p.AllowEmptyValue || p.AllowReserved || p.Style != "" || p.Explode != nil {
-			return Operation{}, fmt.Errorf("%w: parameter %q uses allowEmptyValue, allowReserved, style, or explode", ErrUnsupported, p.Name)
+			return nil, fmt.Errorf("%w: parameter %q uses allowEmptyValue, allowReserved, style, or explode", ErrUnsupported, p.Name)
 		}
 		if p.In == "path" {
 			if !p.Required {
-				return Operation{}, fmt.Errorf("openapi: %s %s path parameter %q must be required", method, path, p.Name)
+				return nil, fmt.Errorf("openapi: %s %s path parameter %q must be required", method, path, p.Name)
 			}
 			if !templateNames[p.Name] {
-				return Operation{}, fmt.Errorf("openapi: %s %s path parameter %q has no matching template", method, path, p.Name)
+				return nil, fmt.Errorf("openapi: %s %s path parameter %q has no matching template", method, path, p.Name)
 			}
 			pathParameters[p.Name] = true
 		}
 		if p.Schema == nil || p.Schema.Value == nil || p.Schema.Ref != "" {
-			return Operation{}, fmt.Errorf("%w: parameter %q must have an inline scalar schema", ErrUnsupported, p.Name)
+			return nil, fmt.Errorf("%w: parameter %q must have an inline scalar schema", ErrUnsupported, p.Name)
 		}
 		if !validJSONTagName(p.Name) {
-			return Operation{}, fmt.Errorf(
+			return nil, fmt.Errorf(
 				"%w: parameter name %q cannot be represented exactly by encoding/json",
 				ErrUnsupported,
 				p.Name,
@@ -312,66 +341,70 @@ func lowerOperation(path, method string, source *openapi3.Operation, parameters 
 		}
 		typ, _, _, err := lowerSchema(p.Schema, "parameter "+p.Name)
 		if err != nil {
-			return Operation{}, err
+			return nil, err
 		}
 		if typ.Name != "" || !scalar(typ.Kind) {
-			return Operation{}, fmt.Errorf("%w: parameter %q must be scalar", ErrUnsupported, p.Name)
+			return nil, fmt.Errorf("%w: parameter %q must be scalar", ErrUnsupported, p.Name)
 		}
 		goName, err := exported(p.Name)
 		if err != nil {
-			return Operation{}, fmt.Errorf("openapi: parameter %q: %w", p.Name, err)
+			return nil, fmt.Errorf("openapi: parameter %q: %w", p.Name, err)
 		}
 		key := p.In + ":" + p.Name
 		if _, exists := parameterNames[key]; exists {
-			return Operation{}, fmt.Errorf("openapi: %s %s has duplicate parameter %s", method, path, key)
+			return nil, fmt.Errorf("openapi: %s %s has duplicate parameter %s", method, path, key)
 		}
 		if other, exists := parameterGoNames[goName]; exists {
-			return Operation{}, fmt.Errorf("openapi: %s %s parameters %q and %q both become Go field %q", method, path, other, p.Name, goName)
+			return nil, fmt.Errorf("openapi: %s %s parameters %q and %q both become Go field %q", method, path, other, p.Name, goName)
 		}
 		parameterNames[key] = struct{}{}
 		parameterGoNames[goName] = p.Name
-		op.Parameters = append(op.Parameters, Parameter{Name: p.Name, GoName: goName, In: p.In, Type: typ, Required: p.Required || p.In == "path"})
+		lowered = append(lowered, Parameter{Name: p.Name, GoName: goName, In: p.In, Type: typ, Required: p.Required || p.In == "path"})
 	}
 	for name := range templateNames {
 		if !pathParameters[name] {
-			return Operation{}, fmt.Errorf("openapi: %s %s template parameter %q has no required path parameter", method, path, name)
+			return nil, fmt.Errorf("openapi: %s %s template parameter %q has no required path parameter", method, path, name)
 		}
 	}
-	if source.RequestBody != nil {
-		if method == "GET" {
-			return Operation{}, fmt.Errorf("%w: GET operation %q has a request body", ErrUnsupported, op.ID)
+	return lowered, nil
+}
+
+func lowerOperationRequest(path, method, id string, body *openapi3.RequestBodyRef) (*TypeRef, error) {
+	if body == nil {
+		if method == "POST" || method == "PUT" || method == "PATCH" {
+			return nil, fmt.Errorf("%w: %s %s requires a request body", ErrUnsupported, method, path)
 		}
-		if source.RequestBody.Ref != "" || source.RequestBody.Value == nil {
-			return Operation{}, fmt.Errorf("%w: %s %s requestBody references are not supported", ErrUnsupported, method, path)
-		}
-		if !source.RequestBody.Value.Required {
-			return Operation{}, fmt.Errorf("%w: %s %s optional request body", ErrUnsupported, method, path)
-		}
-		request, err := requestSchema(source.RequestBody.Value, method+" "+path+" request body")
-		if err != nil {
-			return Operation{}, err
-		}
-		op.Request = request
-		op.RequestRequired = true
-	} else if method == "POST" || method == "PUT" || method == "PATCH" {
-		return Operation{}, fmt.Errorf("%w: %s %s requires a request body", ErrUnsupported, method, path)
+		return nil, nil
 	}
-	if source.Responses == nil {
-		return Operation{}, fmt.Errorf("openapi: %s %s has no responses", method, path)
+	if method == "GET" {
+		return nil, fmt.Errorf("%w: GET operation %q has a request body", ErrUnsupported, id)
 	}
-	responses := source.Responses.Map()
+	if body.Ref != "" || body.Value == nil {
+		return nil, fmt.Errorf("%w: %s %s requestBody references are not supported", ErrUnsupported, method, path)
+	}
+	if !body.Value.Required {
+		return nil, fmt.Errorf("%w: %s %s optional request body", ErrUnsupported, method, path)
+	}
+	return requestSchema(body.Value, method+" "+path+" request body")
+}
+
+func lowerOperationResponses(path, method string, source *openapi3.Responses) (int, *TypeRef, error) {
+	if source == nil {
+		return 0, nil, fmt.Errorf("openapi: %s %s has no responses", method, path)
+	}
+	responses := source.Map()
 	for status := range responses {
 		if status == "2XX" {
-			return Operation{}, fmt.Errorf("%w: wildcard success response %q", ErrUnsupported, status)
+			return 0, nil, fmt.Errorf("%w: wildcard success response %q", ErrUnsupported, status)
 		}
 		code, err := strconv.Atoi(status)
 		if err == nil && code >= 200 && code < 300 && code != 200 && code != 201 && code != 202 && code != 204 {
-			return Operation{}, fmt.Errorf("%w: success response %d", ErrUnsupported, code)
+			return 0, nil, fmt.Errorf("%w: success response %d", ErrUnsupported, code)
 		}
 	}
 	response204 := responses["204"]
 	if response204 != nil && response204.Value != nil && len(response204.Value.Content) != 0 {
-		return Operation{}, fmt.Errorf("%w: response 204 must not declare content", ErrUnsupported)
+		return 0, nil, fmt.Errorf("%w: response 204 must not declare content", ErrUnsupported)
 	}
 	var selectedResponse *TypeRef
 	var selectedStatus int
@@ -382,28 +415,26 @@ func lowerOperation(path, method string, source *openapi3.Operation, parameters 
 		}
 		value, err := mediaSchema(response.Value, fmt.Sprintf("response %d", status))
 		if err != nil {
-			return Operation{}, err
+			return 0, nil, err
 		}
 		if value == nil || value.Name == "" {
-			return Operation{}, fmt.Errorf("%w: response %d must reference a local component schema", ErrUnsupported, status)
+			return 0, nil, fmt.Errorf("%w: response %d must reference a local component schema", ErrUnsupported, status)
 		}
 		if selectedResponse != nil {
-			return Operation{}, fmt.Errorf("%w: %s %s declares multiple success responses", ErrUnsupported, method, path)
+			return 0, nil, fmt.Errorf("%w: %s %s declares multiple success responses", ErrUnsupported, method, path)
 		}
 		selectedStatus, selectedResponse = status, value
 	}
 	if selectedResponse != nil {
 		if response204 != nil && response204.Value != nil {
-			return Operation{}, fmt.Errorf("%w: %s %s declares multiple success responses", ErrUnsupported, method, path)
+			return 0, nil, fmt.Errorf("%w: %s %s declares multiple success responses", ErrUnsupported, method, path)
 		}
-		op.Status, op.Response = selectedStatus, selectedResponse
-		return op, nil
+		return selectedStatus, selectedResponse, nil
 	}
 	if response204 != nil && response204.Value != nil {
-		op.Status = 204
-		return op, nil
+		return 204, nil, nil
 	}
-	return Operation{}, fmt.Errorf("%w: %s %s needs a 200, 201, 202 JSON component response or 204", ErrUnsupported, method, path)
+	return 0, nil, fmt.Errorf("%w: %s %s needs a 200, 201, 202 JSON component response or 204", ErrUnsupported, method, path)
 }
 
 func requestSchema(value *openapi3.RequestBody, location string) (*TypeRef, error) {
